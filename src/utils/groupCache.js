@@ -3,13 +3,20 @@ import { getLidFromJidCached } from './helpers.js';
 class GroupCache {
   constructor() {
     this.cache = new Map();
+    this.activeBot = null;
   }
 
   async normalizeParticipant(participant, bot) {
     try {
-      const lid = await getLidFromJidCached(bot, participant.id);
+      const participantId = typeof participant === 'string' ? participant : participant?.id;
+      if (!participantId) return null;
+
+      const lid = await getLidFromJidCached(bot, participantId);
       if (!lid) return null;
-      return { ...participant, id: lid };
+      return {
+        ...(typeof participant === 'object' ? participant : {}),
+        id: lid
+      };
     } catch (e) {
       return participant;
     }
@@ -73,6 +80,10 @@ class GroupCache {
     this.cache.set(id, { ...group, participants: updated });
   }
 
+  clear() {
+    this.cache.clear();
+  }
+
   async ensure(id, bot) {
     if (this.cache.has(id)) return this.cache.get(id);
 
@@ -97,22 +108,31 @@ class GroupCache {
   }
 
   registerEvents(bot) {
+    // Cada socket tem sua própria fonte de metadados. Nunca reutilize dados
+    // do socket anterior após uma reconexão.
+    this.clear();
+    this.activeBot = bot;
+
     // Store original method for ensure()
     if (!bot.originalGroupMetadata) {
       bot.originalGroupMetadata = bot.groupMetadata.bind(bot);
       // Proxy groupMetadata to automatically use cache
       bot.groupMetadata = async (id) => {
-        return await this.ensure(id, bot);
+        const cachedMetadata = await this.ensure(id, bot);
+        if (cachedMetadata) return cachedMetadata;
+        return bot.originalGroupMetadata(id);
       };
     }
 
     bot.ev.on('groups.upsert', (groups) => {
+      if (this.activeBot !== bot) return;
       for (const group of groups) {
         this.set(group, bot).catch(() => {});
       }
     });
 
     bot.ev.on('groups.update', (updates) => {
+      if (this.activeBot !== bot) return;
       for (const update of updates) {
         if (update.id) {
           this.ensureAndPatch(update.id, update, bot).catch(() => {});
@@ -121,6 +141,7 @@ class GroupCache {
     });
 
     bot.ev.on('group-participants.update', ({ id, participants, action }) => {
+      if (this.activeBot !== bot) return;
       this.ensureAndUpdateParticipants(id, participants, action, bot).catch(() => {});
     });
   }

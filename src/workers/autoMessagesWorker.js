@@ -49,6 +49,7 @@ export const scheduleAutoMessage = (groupId, msgConfig, bot) => {
         const filePath = pathz.join(GRUPOS_DIR, `${groupId}.json`);
         if (!db.existsSync(filePath)) {
           console.warn(`[AutoMsg] Arquivo do grupo não encontrado: ${groupId}`);
+          unscheduleAutoMessage(groupId, msgConfig.id);
           return;
         }
         
@@ -58,6 +59,7 @@ export const scheduleAutoMessage = (groupId, msgConfig, bot) => {
         
         if (!currentMsg) {
           console.warn(`[AutoMsg] Mensagem ${msgConfig.id} não encontrada no arquivo`);
+          unscheduleAutoMessage(groupId, msgConfig.id);
           return;
         }
         

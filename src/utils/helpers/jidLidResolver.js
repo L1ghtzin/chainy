@@ -17,22 +17,23 @@ export function saveJidLidCache(force = false) {
 
 // Busca LID do cache ou via onWhatsApp/USync
 export async function getLidFromJidCached(bot, jid) {
-  if (!isValidJid(jid)) {
+  const normalizedJid = removeDeviceId(jid);
+  if (!isValidJid(normalizedJid)) {
     return jid; // Já é LID ou outro formato
   }
   
   // 1. Verifica cache em memória primeiro (mais rápido)
-  const cached = lidCache.get(jid);
+  const cached = lidCache.get(normalizedJid) || lidCache.get(jid);
   if (cached) {
     return removeDeviceId(cached);
   }
   
   // 2. Tenta o toLID robusto (Baileys signal store & USync query)
   try {
-    const lid = await toLID(jid, bot);
+    const lid = await toLID(normalizedJid, bot);
     if (lid) {
       const cleanLid = removeDeviceId(lid);
-      lidCache.set(jid, cleanLid);
+      lidCache.set(normalizedJid, cleanLid);
       return cleanLid;
     }
   } catch (error) {
@@ -42,7 +43,7 @@ export async function getLidFromJidCached(bot, jid) {
   // 3. Fallback alternativo via onWhatsApp antigo se o toLID falhou ou não retornou nada
   try {
     const result = await Promise.race([
-      bot.onWhatsApp(jid),
+      bot.onWhatsApp(normalizedJid),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout onWhatsApp')), 3000))
     ]);
     if (result && result[0] && result[0].lid) {
@@ -52,7 +53,7 @@ export async function getLidFromJidCached(bot, jid) {
       lid = removeDeviceId(lid);
       
       // Salva no cache
-      lidCache.set(jid, lid);
+      lidCache.set(normalizedJid, lid);
       
       return lid;
     }
@@ -61,7 +62,7 @@ export async function getLidFromJidCached(bot, jid) {
   }
   
   // 4. Fallback final: retorna o JID original
-  return jid;
+  return normalizedJid;
 }
 
 // Busca reversa: dado um LID, encontra o JID correspondente no cache
@@ -252,11 +253,11 @@ export function flushJidLidCache() {
 export const isGroupId = (id) => id && typeof id === 'string' && id.endsWith('@g.us');
 export const isUserId = (id) => id && typeof id === 'string' && (id.includes('@lid') || id.includes('@s.whatsapp.net'));
 export const isValidLid = (str) => /^[a-zA-Z0-9_]+@lid$/.test(str);
-export const isValidJid = (str) => /^\d+@s\.whatsapp\.net$/.test(str);
+export const isValidJid = (str) => /^\d+(?::\d+)?@s\.whatsapp\.net$/.test(str);
 
 export const removeDeviceId = (id) => {
   if (!id || typeof id !== 'string') return id;
-  return id.replace(/:[0-9]+/, '');
+  return id.replace(/:[0-9]+(?=@)/, '');
 };
 
 // Função para extrair nome de usuário de LID/JID de forma compatível
@@ -281,10 +282,11 @@ export const getUserName = (userId) => {
 
 // Função para obter LID a partir de JID (quando necessário para compatibilidade)
 export const getLidFromJid = async (bot, jid) => {
-  if (!isValidJid(jid)) return jid; // Já é LID ou outro formato
+  const normalizedJid = removeDeviceId(jid);
+  if (!isValidJid(normalizedJid)) return jid; // Já é LID ou outro formato
   try {
     const result = await Promise.race([
-      bot.onWhatsApp(jid),
+      bot.onWhatsApp(normalizedJid),
       new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout onWhatsApp')), 3000))
     ]);
     if (result && result[0] && result[0].lid) {
@@ -293,7 +295,7 @@ export const getLidFromJid = async (bot, jid) => {
   } catch (error) {
     console.warn(`Erro ao obter LID para ${jid}: ${error.message}`);
   }
-  return jid; // Fallback para o JID original
+  return normalizedJid; // Fallback para o JID sem identificador de dispositivo
 };
 
 // Função para construir ID do usuário (LID ou JID como fallback)

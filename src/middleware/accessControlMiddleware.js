@@ -21,6 +21,7 @@ export async function processAccessControl({
   loadGlobalBlacklist,
   globalBlocks,
   isBotAdmin,
+  persistGroupData,
   MESSAGES
 }) {
   // Verificação de usuários bloqueados no grupo
@@ -99,6 +100,7 @@ export async function processAccessControl({
             mentions: [sender]
           });
           delete groupData.messageLimit.users[sender];
+          if (persistGroupData) await persistGroupData();
           return true;
         } else if (groupData.messageLimit.action === 'adv') {
           groupData.messageLimit.warnings[sender] = (groupData.messageLimit.warnings[sender] || 0) + 1;
@@ -110,15 +112,21 @@ export async function processAccessControl({
             });
             delete groupData.messageLimit.warnings[sender];
             delete groupData.messageLimit.users[sender];
+            if (persistGroupData) await persistGroupData();
             return true;
           } else {
             await reply(MESSAGES.middleware.accessControl.floodWarning(getUserName(sender), groupData.messageLimit.limit, groupData.messageLimit.interval, warnings), {
               mentions: [sender]
             });
+            if (persistGroupData) await persistGroupData();
             return true;
           }
         }
       }
+
+      // Persistir também quando o limite ainda não foi atingido; caso
+      // contrário, cada mensagem carregaria novamente count = 0 do disco.
+      if (persistGroupData) await persistGroupData();
     } catch (e) {
       console.error("Erro no sistema de limite de mensagens:", e);
     }

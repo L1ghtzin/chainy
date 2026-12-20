@@ -6,6 +6,7 @@ import { serialize } from '../jsonSerializer.js';
 import { writeJsonFileAsync } from '../asyncFs.js';
 import { validateAndRepairData } from './dataValidators.js';
 import { DATABASE_DIR } from '../paths.js';
+import { beginWrite, enqueueWrite, isCurrentWrite } from './writeCoordinator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = pathz.dirname(__filename);
@@ -255,6 +256,18 @@ export const pendingData = new Map();
 export const saveTimers = new Map();
 
 /**
+ * Cancela um debounce pendente antes de uma escrita imediata/encadeada.
+ * Sem isso, o snapshot antigo do timer podia sobrescrever uma alteração mais
+ * recente feita por writeSafe, writeAsync ou queue.
+ */
+export function cancelPendingSave(filePath) {
+  const timer = saveTimers.get(filePath);
+  if (timer) clearTimeout(timer);
+  saveTimers.delete(filePath);
+  pendingData.delete(filePath);
+}
+
+/**
  * Carrega arquivo JSON com múltiplas camadas de proteção
  */
 export function loadJsonFileSafe(filePath, defaultValue = {}, expectedStructure = null) {
@@ -349,13 +362,17 @@ export function loadJsonFileSafe(filePath, defaultValue = {}, expectedStructure 
  * Salva arquivo JSON com proteção contra corrupção
  */
 export function saveJsonFileSafe(filePath, data, createBackupFile = true) {
-  clearJsonFileCache(filePath);
+  let tempPath = null;
   try {
     // Valida dados antes de salvar
     if (data === undefined) {
       console.error(`❌ Tentativa de salvar undefined em ${filePath}`);
       return false;
     }
+
+    cancelPendingSave(filePath);
+    clearJsonFileCache(filePath);
+    const version = beginWrite(filePath);
     
     // Serializa uma única vez (sem double-parse para validação)
     const result = serialize(data);
@@ -376,22 +393,25 @@ export function saveJsonFileSafe(filePath, data, createBackupFile = true) {
     }
     
     // Escreve em arquivo temporário e move (operação atômica)
-    const tempPath = filePath + '.tmp';
+    tempPath = `${filePath}.${version}.tmp`;
     fs.writeFileSync(tempPath, result.json, 'utf-8');
+    if (!isCurrentWrite(filePath, version)) {
+      fs.unlinkSync(tempPath);
+      return false;
+    }
     fs.renameSync(tempPath, filePath);
+    clearJsonFileCache(filePath);
     
     return true;
     
   } catch (error) {
     console.error(`❌ Erro ao salvar ${filePath}:`, error.message);
     
-    // Tenta limpar arquivo temporário se existir
     try {
-      const tempPath = filePath + '.tmp';
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
-    } catch (e) { console.error('Erro ao limpar arquivo temporário JSON:', e.message); }
+      if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch (cleanupError) {
+      console.error('Erro ao limpar arquivo temporário JSON:', cleanupError.message);
+    }
     
     return false;
   }
@@ -401,20 +421,38 @@ export function saveJsonFileSafe(filePath, data, createBackupFile = true) {
  * Salva arquivo JSON de forma assíncrona para não bloquear a thread principal (Safe Win Performance)
  */
 export async function saveJsonFileAsync(filePath, data, createBackupFile = true) {
-  clearJsonFileCache(filePath);
   try {
     if (data === undefined) return false;
-    
-    // Serializa uma única vez (sem double-parse)
-    const result = serialize(data);
-    if (!result.ok) return false;
-    
-    if (createBackupFile && fs.existsSync(filePath)) {
-      createBackup(filePath);
-    }
-    
-    await fs.promises.writeFile(filePath, result.json, 'utf-8');
-    return true;
+
+    cancelPendingSave(filePath);
+    clearJsonFileCache(filePath);
+    const version = beginWrite(filePath);
+
+    return await enqueueWrite(filePath, async () => {
+      let tempPath = null;
+      try {
+        if (!isCurrentWrite(filePath, version)) return false;
+        const result = serialize(data);
+        if (!result.ok) return false;
+        if (createBackupFile && fs.existsSync(filePath)) createBackup(filePath);
+
+        const dirPath = pathz.dirname(filePath);
+        if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
+        tempPath = `${filePath}.${version}.${Math.random().toString(36).substring(2, 7)}.tmp`;
+        await fs.promises.writeFile(tempPath, result.json, 'utf-8');
+        if (!isCurrentWrite(filePath, version)) {
+          await fs.promises.unlink(tempPath).catch(() => {});
+          return false;
+        }
+        await fs.promises.rename(tempPath, filePath);
+        clearJsonFileCache(filePath);
+        return true;
+      } catch (error) {
+        console.error(`❌ Erro ao salvar async ${filePath}:`, error.message);
+        if (tempPath) await fs.promises.unlink(tempPath).catch(() => {});
+        return false;
+      }
+    });
   } catch (error) {
     console.error(`❌ Erro ao salvar async ${filePath}:`, error.message);
     return false;
@@ -444,12 +482,16 @@ export function debouncedSaveJson(filePath, data, delayMs = 3000) {
   const timer = setTimeout(async () => {
     try {
       const dataToSave = pendingData.get(filePath);
-      if (dataToSave) {
+      if (dataToSave !== undefined) {
         await writeJsonFileAsync(filePath, dataToSave);
       }
-      pendingData.delete(filePath);
-      clearJsonFileCache(filePath);
-      saveTimers.delete(filePath);
+      // Um novo debounce pode ter sido agendado enquanto o write assíncrono
+      // estava suspenso. Nunca remova o snapshot/timer mais novo.
+      if (pendingData.get(filePath) === dataToSave) {
+        pendingData.delete(filePath);
+        clearJsonFileCache(filePath);
+      }
+      if (saveTimers.get(filePath) === timer) saveTimers.delete(filePath);
     } catch (error) {
       console.error(`❌ Erro no debounce save de ${filePath}:`, error);
     }
@@ -465,7 +507,12 @@ export function debouncedSaveJson(filePath, data, delayMs = 3000) {
  */
 export function flushAllDebouncedSaves() {
   const writes = [];
-  for (const [filePath, dataObj] of pendingData.entries()) {
+  const pendingEntries = [...pendingData.entries()];
+  pendingData.clear();
+  for (const timer of saveTimers.values()) clearTimeout(timer);
+  saveTimers.clear();
+
+  for (const [filePath, dataObj] of pendingEntries) {
     try {
       writes.push(writeJsonFileAsync(filePath, dataObj).catch(e => {
         console.error(`Erro no flush final de ${filePath}`, e);
@@ -474,8 +521,5 @@ export function flushAllDebouncedSaves() {
       console.error(`Erro no flush final de ${filePath}`, e);
     }
   }
-  pendingData.clear();
-  for (const timer of saveTimers.values()) clearTimeout(timer);
-  saveTimers.clear();
   return Promise.all(writes);
 }

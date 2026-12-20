@@ -377,9 +377,17 @@ export async function buildMessageContext(bot, info, store, messagesCache, renta
 
   async function getCachedGroupMetadata(groupId) {
     try {
-      return await groupCache.ensure(groupId, bot);
+      const cachedMetadata = await groupCache.ensure(groupId, bot);
+      if (cachedMetadata) return cachedMetadata;
+
+      // groupCache.ensure() trata falhas de rede e pode retornar undefined.
+      // Nesse caso, use o método original para que o fallback não recorra ao
+      // wrapper cacheado novamente.
+      const originalGroupMetadata = bot.originalGroupMetadata || bot.groupMetadata;
+      const metadata = await originalGroupMetadata(groupId);
+      return metadata || {};
     } catch (error) {
-      return await bot.groupMetadata(groupId).catch(() => ({}));
+      return {};
     }
   }
 

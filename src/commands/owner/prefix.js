@@ -1,5 +1,4 @@
-import { CONFIG_FILE } from '../../utils/paths.js';
-import { readAsync, writeAsync } from '../../utils/database/io.js';
+import { updateConfigFields } from '../../utils/database.js';
 
 export default {
   name: "prefix",
@@ -11,7 +10,6 @@ export default {
     q,
     prefix,
     command,
-    config,
     MESSAGES
   }) => {
     try {
@@ -28,9 +26,7 @@ export default {
         await reply(MESSAGES.owner.prefix.success(newPrefix));
       }
       
-      const nextConfig = { ...(config || await readAsync(CONFIG_FILE, {})), prefixo: newPrefix };
-      
-      await writeAsync(CONFIG_FILE, nextConfig);
+      await updateConfigFields({ prefixo: newPrefix });
       
     } catch (e) {
       console.error(e);

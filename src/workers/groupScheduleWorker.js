@@ -43,15 +43,18 @@ export const scheduleGroupJob = (groupId, type, timeStr, bot) => {
         if (!sockToUse) return;
 
         const filePath = pathz.join(GRUPOS_DIR, `${groupId}.json`);
-        if (!db.existsSync(filePath)) return;
-        const data = await db.readAsync(filePath, {});
-        data.schedule = data.schedule || {};
-        const schedule = data.schedule;
+        if (!db.existsSync(filePath)) {
+          unscheduleGroupJob(groupId, type);
+          return;
+        }
+
+        let actionSucceeded = false;
 
         if (type === 'open') {
           try {
             await sockToUse.groupSettingUpdate(groupId, 'not_announcement');
             await sockToUse.sendMessage(groupId, { text: MESSAGES.workers.schedule.groupOpened });
+            actionSucceeded = true;
             console.log(`[Cron] ✅ Grupo ABERTO automaticamente: ${groupId.substring(0, 15)}... às ${normalized}`);
           } catch (e) {
             console.error(`[Cron Error] open ${groupId}:`, e.message || e);
@@ -64,6 +67,7 @@ export const scheduleGroupJob = (groupId, type, timeStr, bot) => {
           try {
             await sockToUse.groupSettingUpdate(groupId, 'announcement');
             await sockToUse.sendMessage(groupId, { text: MESSAGES.workers.schedule.groupClosed });
+            actionSucceeded = true;
             console.log(`[Cron] ✅ Grupo FECHADO automaticamente: ${groupId.substring(0, 15)}... às ${normalized}`);
           } catch (e) {
             console.error(`[Cron Error] close ${groupId}:`, e.message || e);
@@ -74,9 +78,14 @@ export const scheduleGroupJob = (groupId, type, timeStr, bot) => {
           }
         }
 
-        recordScheduleRun(schedule, type, getTodayStr(), normalized);
-        data.schedule = schedule;
-        db.queue(filePath, data);
+        if (!actionSucceeded) return;
+
+        // Releia o snapshot mais recente para não sobrescrever uma alteração
+        // feita no grupo enquanto o WhatsApp processava a ação agendada.
+        const latestData = await db.readAsync(filePath, {});
+        latestData.schedule = latestData.schedule || {};
+        recordScheduleRun(latestData.schedule, type, getTodayStr(), normalized);
+        await db.queue(filePath, latestData);
       } catch (e) {
         console.error('[Cron] Unexpected error in scheduled job:', e);
       }

@@ -2,6 +2,20 @@ import { loadLevelingSafe, getLevelingUser, checkLevelUp, saveLevelingSafe } fro
 import { queue as writeQueued } from '../utils/database/io.js';
 import { loadActivityData, buildActivityFilePath } from '../utils/groupManager.js';
 
+const activityLocks = new Map();
+
+const withActivityLock = (filePath, operation) => {
+    const previous = activityLocks.get(filePath) || Promise.resolve();
+    const next = previous.then(operation, operation);
+    activityLocks.set(filePath, next);
+    next.then(() => {
+        if (activityLocks.get(filePath) === next) activityLocks.delete(filePath);
+    }, () => {
+        if (activityLocks.get(filePath) === next) activityLocks.delete(filePath);
+    });
+    return next;
+};
+
 export async function processStats(context) {
     const { 
         bot, info, isGroup, sender, groupData, isCmd, type, pushname, 
@@ -12,31 +26,28 @@ export async function processStats(context) {
     if (isGroup) {
       try {
         const activityFile = buildActivityFilePath(from);
-        const contador = await loadActivityData(from);
+        await withActivityLock(activityFile, async () => {
+          const contador = await loadActivityData(from);
 
-        // O(1) lookup por userId (formato objeto, igual ao Misa)
-        const entry = contador[sender] || {
-          msg:          0,
-          cmd:          0,
-          figu:         0,
-          pushname:     pushname || null,
-          firstSeen:    new Date().toISOString(),
-          lastActivity: null,
-        };
+          // O(1) lookup por userId (formato objeto, igual ao Misa)
+          const entry = contador[sender] || {
+            msg: 0,
+            cmd: 0,
+            figu: 0,
+            pushname: pushname || null,
+            firstSeen: new Date().toISOString(),
+            lastActivity: null,
+          };
 
-        if (isCmd) {
-          entry.cmd = (entry.cmd || 0) + 1;
-        } else if (type === "stickerMessage") {
-          entry.figu = (entry.figu || 0) + 1;
-        } else {
-          entry.msg = (entry.msg || 0) + 1;
-        }
+          if (isCmd) entry.cmd = (entry.cmd || 0) + 1;
+          else if (type === "stickerMessage") entry.figu = (entry.figu || 0) + 1;
+          else entry.msg = (entry.msg || 0) + 1;
 
-        if (pushname && entry.pushname !== pushname) entry.pushname = pushname;
-        entry.lastActivity = new Date().toISOString();
-
-        contador[sender] = entry;
-        await writeQueued(activityFile, contador);
+          if (pushname && entry.pushname !== pushname) entry.pushname = pushname;
+          entry.lastActivity = new Date().toISOString();
+          contador[sender] = entry;
+          await writeQueued(activityFile, contador);
+        });
       } catch (error) {
         console.error("Erro no sistema de contagem de mensagens:", error);
       }

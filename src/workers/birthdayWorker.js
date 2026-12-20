@@ -26,17 +26,22 @@ function getTodayDDMM() {
 
 let currentBot = null;
 let cronStarted = false;
+let checkingBirthdays = false;
+let lastCheckedDate = null;
 
 /**
  * Verifica todos os grupos com registros de aniversario e parabeniza os aniversariantes do dia
  */
 async function checkBirthdays() {
   if (!currentBot) return;
+  const today = getTodayDDMM();
+  if (checkingBirthdays || lastCheckedDate === today) return;
+  checkingBirthdays = true;
+  let hadError = false;
   try {
     if (!ensureDirectoryExists(GRUPOS_DIR)) return;
 
     const files = await fs.promises.readdir(GRUPOS_DIR);
-    const today = getTodayDDMM();
 
     if (isDebug) {
       console.log(`[Birthday] Verificando aniversariantes do dia ${today}...`);
@@ -70,11 +75,16 @@ async function checkBirthdays() {
 
         console.log(`[Birthday] Parabens enviado para ${aniversariantes.length} aniversariante(s) no grupo ${groupId.substring(0, 20)}...`);
       } catch (e) {
+        hadError = true;
         console.error(`[Birthday] Erro ao processar arquivo ${niverFile}:`, e.message || e);
       }
     }
   } catch (e) {
+    hadError = true;
     console.error('[Birthday] Erro geral no worker de aniversarios:', e.message || e);
+  } finally {
+    checkingBirthdays = false;
+    if (!hadError) lastCheckedDate = today;
   }
 }
 
@@ -83,20 +93,24 @@ async function checkBirthdays() {
  */
 export function startBirthdayWorker(bot) {
   if (bot) currentBot = bot;
-  if (cronStarted) return;
-  cronStarted = true;
+  if (!cronStarted) {
+    cronStarted = true;
 
-  try {
-    cron.schedule('0 0 * * *', async () => {
-      if (isDebug) console.log('[Birthday] Cron disparado: verificando aniversariantes...');
-      await checkBirthdays();
-    }, { timezone: 'America/Sao_Paulo' });
+    try {
+      cron.schedule('0 0 * * *', async () => {
+        if (isDebug) console.log('[Birthday] Cron disparado: verificando aniversariantes...');
+        await checkBirthdays();
+      }, { timezone: 'America/Sao_Paulo' });
 
-    if (isDebug) {
-      console.log('[Birthday] Worker de aniversarios iniciado (todo dia 00:00 BRT)');
+      if (isDebug) {
+        console.log('[Birthday] Worker de aniversarios iniciado (todo dia 00:00 BRT)');
+      }
+    } catch (e) {
+      console.error('[Birthday] Erro ao iniciar worker:', e.message || e);
     }
-  } catch (e) {
-    console.error('[Birthday] Erro ao iniciar worker:', e.message || e);
   }
+
+  // Faz catch-up ao conectar depois da meia-noite, sem esperar o dia seguinte.
+  checkBirthdays().catch(e => console.error('[Birthday] Erro no catch-up:', e.message || e));
 }
 

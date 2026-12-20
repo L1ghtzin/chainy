@@ -5,6 +5,8 @@ import { loadJsonFileSafe, saveJsonFileSafe, debouncedSaveJson, validateLeveling
 import { LEVELING_FILE } from '../paths.js';
 import { calculateNextLevelXp, getPatent } from './economy.js';
 
+let levelingCache = null;
+
 export const DEFAULT_PATENTS = [
   { name: "Iniciante", minLevel: 1 },
   { name: "Aprendiz", minLevel: 2 },
@@ -28,10 +30,12 @@ export const DEFAULT_LEVELING_STRUCTURE = {
 
 export function loadLevelingSafe() {
   try {
+    if (levelingCache) return levelingCache;
     const data = loadJsonFileSafe(LEVELING_FILE, DEFAULT_LEVELING_STRUCTURE, DEFAULT_LEVELING_STRUCTURE);
     if (!data || typeof data !== 'object') {
       console.warn('⚠️ Dados de leveling inválidos, usando padrão');
-      return { ...DEFAULT_LEVELING_STRUCTURE };
+      levelingCache = structuredClone(DEFAULT_LEVELING_STRUCTURE);
+      return levelingCache;
     }
     if (!data.users || typeof data.users !== 'object') data.users = {};
     if (!Array.isArray(data.patents) || data.patents.length === 0) data.patents = DEFAULT_PATENTS;
@@ -42,10 +46,12 @@ export function loadLevelingSafe() {
       }
       data.users[userId] = validateLevelingUser(userData);
     }
-    return data;
+    levelingCache = data;
+    return levelingCache;
   } catch (error) {
     console.error('❌ Erro crítico ao carregar leveling:', error.message);
-    return { ...DEFAULT_LEVELING_STRUCTURE };
+    levelingCache = structuredClone(DEFAULT_LEVELING_STRUCTURE);
+    return levelingCache;
   }
 }
 
@@ -57,6 +63,7 @@ export function saveLevelingSafe(data) {
     }
     data.users = data.users || {};
     data.patents = data.patents || DEFAULT_PATENTS;
+    levelingCache = data;
     debouncedSaveJson(LEVELING_FILE, data, 5000);
     return true;
   } catch (error) {

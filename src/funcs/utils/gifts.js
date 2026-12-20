@@ -1,4 +1,4 @@
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 // --- SISTEMA DE PRESENTES ---
 import fs from 'fs';
 import path from 'path';
@@ -66,9 +66,7 @@ const SENDABLE_GIFTS = {
 // Carregar dados
 const loadGifts = () => {
     try {
-        if (fs.existsSync(GIFTS_FILE)) {
-            return JSON.parse(fs.readFileSync(GIFTS_FILE, 'utf8'));
-        }
+        return loadJsonFile(GIFTS_FILE, { users: {}, history: [] });
     } catch (err) {
         console.error('[GIFTS] Erro ao carregar:', err.message);
     }

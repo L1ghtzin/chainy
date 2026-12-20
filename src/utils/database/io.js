@@ -23,10 +23,15 @@
 //   - Boot/Init:       db.readAsync()
 // ===================================================================
 
-import { loadJsonFile, loadJsonFileAsync, loadJsonFileSafe, saveJsonFileSafe, debouncedSaveJson, flushAllDebouncedSaves } from '../helpers/jsonIo.js';
+import { loadJsonFile, loadJsonFileAsync, loadJsonFileSafe, saveJsonFileSafe, debouncedSaveJson, flushAllDebouncedSaves, cancelPendingSave } from '../helpers/jsonIo.js';
 import { writeJsonFile, writeJsonFileQueued } from './_core.js';
 import { readJsonFileAsync, writeJsonFileAsync, fileExistsAsync } from '../asyncFs.js';
 import { existsSync as fsExistsSync } from 'fs';
+
+const writeAsyncSafe = (filePath, data) => {
+  cancelPendingSave(filePath);
+  return writeJsonFileAsync(filePath, data);
+};
 
 const db = {
   read: loadJsonFile,
@@ -34,7 +39,7 @@ const db = {
   readAsync: loadJsonFileAsync,
   writeSync: writeJsonFile,
   writeSafe: saveJsonFileSafe,
-  writeAsync: writeJsonFileAsync,
+  writeAsync: writeAsyncSafe,
   queue: writeJsonFileQueued,
   debounced: debouncedSaveJson,
   exists: fileExistsAsync,
@@ -48,7 +53,7 @@ export {
   loadJsonFileAsync as readAsync,
   writeJsonFile as writeSync,
   saveJsonFileSafe as writeSafe,
-  writeJsonFileAsync as writeAsync,
+  writeAsyncSafe as writeAsync,
   writeJsonFileQueued as queue,
   debouncedSaveJson as debounced,
   fileExistsAsync as exists,

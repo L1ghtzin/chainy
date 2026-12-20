@@ -3,6 +3,7 @@ import pathz from 'path';
 import { isUnifiedPath, setUnifiedValueAsync, getUnifiedValue } from './database/unifiedConfig.js';
 import { serialize } from './jsonSerializer.js';
 import { clearJsonFileCache } from './helpers/jsonIo.js';
+import { beginWrite, enqueueWrite, isCurrentWrite } from './helpers/writeCoordinator.js';
 
 /**
  * Versão assíncrona do writeJsonFile - não bloqueia o event loop
@@ -16,42 +17,38 @@ export const writeJsonFileAsync = async (filePath, data) => {
     await setUnifiedValueAsync(filePath, data);
     return true;
   }
-  let tempPath = null;
-  try {
-    if (data === undefined || data === null) {
-      console.error(`❌ writeJsonFileAsync: Tentativa de salvar dados nulos em ${filePath}`);
-      return false;
-    }
-    await fsPromises.mkdir(pathz.dirname(filePath), { recursive: true });
-    
-    // A serialização (stringify) DEVE ocorrer após os awaits anteriores.
-    // Isso garante que capturamos o estado mais recente do objeto (que pode
-    // ter sido mutado de forma síncrona enquanto a thread estava pausada no mkdir).
-    // Serializa uma única vez — sem double-parse para validação.
-    const result = serialize(data);
-    if (!result.ok) {
-      console.error(`❌ writeJsonFileAsync: Dados não serializáveis para ${filePath}:`, result.error);
-      return false;
-    }
-    
-    // Escreve em arquivo temporário e move (operação atômica)
-    tempPath = `${filePath}.${Date.now()}.${Math.random().toString(36).substring(2, 7)}.tmp`;
-    await fsPromises.writeFile(tempPath, result.json, 'utf-8');
-    
-    // Move arquivo temporário para destino (atômico)
-    await fsPromises.rename(tempPath, filePath);
-    return true;
-  } catch (error) {
-    console.error(`❌ Erro ao escrever JSON async em ${filePath}:`, error.message);
-    if (tempPath) {
-      try {
-        await fsPromises.unlink(tempPath).catch(() => {});
-      } catch (e) { 
-        if (e && e.code !== 'ENOENT') console.error('Error checking file existance:', e); 
-      }
-    }
+  if (data === undefined || data === null) {
+    console.error(`❌ writeJsonFileAsync: Tentativa de salvar dados nulos em ${filePath}`);
     return false;
   }
+
+  const version = beginWrite(filePath);
+  return enqueueWrite(filePath, async () => {
+    let tempPath = null;
+    try {
+      if (!isCurrentWrite(filePath, version)) return false;
+      await fsPromises.mkdir(pathz.dirname(filePath), { recursive: true });
+      const result = serialize(data);
+      if (!result.ok) {
+        console.error(`❌ writeJsonFileAsync: Dados não serializáveis para ${filePath}:`, result.error);
+        return false;
+      }
+
+      tempPath = `${filePath}.${version}.${Math.random().toString(36).substring(2, 7)}.tmp`;
+      await fsPromises.writeFile(tempPath, result.json, 'utf-8');
+      if (!isCurrentWrite(filePath, version)) {
+        await fsPromises.unlink(tempPath).catch(() => {});
+        return false;
+      }
+      await fsPromises.rename(tempPath, filePath);
+      clearJsonFileCache(filePath);
+      return true;
+    } catch (error) {
+      console.error(`❌ Erro ao escrever JSON async em ${filePath}:`, error.message);
+      if (tempPath) await fsPromises.unlink(tempPath).catch(() => {});
+      return false;
+    }
+  });
 };
 
 /**

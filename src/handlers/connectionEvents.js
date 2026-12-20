@@ -160,7 +160,18 @@ export async function handleConnectionUpdate(ChainySock, update, {
       ], "green");
     } catch (initErr) {
       log.error('CONNECTION', 'Erro crítico na inicialização pós-conexão:', initErr.message);
-      setTimeout(() => startChainy(), 5000);
+      // Não inicie outro socket enquanto este ainda está vivo. Encerre o
+      // socket parcialmente inicializado e só então programe a tentativa.
+      try {
+        if (typeof ChainySock.end === 'function') ChainySock.end(undefined);
+      } catch (closeError) {
+        log.warn('CONNECTION', `Não foi possível encerrar o socket incompleto: ${closeError.message}`);
+      }
+      if (reconnectState.reconnectTimer) clearTimeout(reconnectState.reconnectTimer);
+      reconnectState.reconnectTimer = setTimeout(() => {
+        reconnectState.reconnectTimer = null;
+        startChainy();
+      }, 5000);
     }
   }
 
@@ -185,6 +196,15 @@ export async function handleConnectionUpdate(ChainySock, update, {
     if (reconnectState.ownerMsgTimer) {
       clearTimeout(reconnectState.ownerMsgTimer);
       reconnectState.ownerMsgTimer = null;
+    }
+
+    if (isIntentional) {
+      if (reconnectState.reconnectTimer) {
+        clearTimeout(reconnectState.reconnectTimer);
+        reconnectState.reconnectTimer = null;
+      }
+      log.info('CONNECTION', 'Fechamento intencional confirmado; nenhuma reconexão será agendada.');
+      return;
     }
     
     // Tratamento especial para erro 403 (Forbidden)

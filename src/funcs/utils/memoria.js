@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 import { funcsMessages } from '../../utils/messages/funcs.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -217,9 +217,7 @@ class MemoryGame {
 // --- RANKING ---
 const loadRanking = () => {
     try {
-        if (fs.existsSync(RANKING_FILE)) {
-            return JSON.parse(fs.readFileSync(RANKING_FILE, 'utf8'));
-        }
+        return loadJsonFile(RANKING_FILE, { rankings: [] });
     } catch (err) {
         console.error('[MEMORIA] Erro ao carregar ranking:', err.message);
     }

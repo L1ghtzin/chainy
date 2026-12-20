@@ -46,15 +46,21 @@ export const runDonoDivulgacaoSend = async (bot, messageText, source = 'manual')
     }
   }
 
-  config.stats = config.stats || { totalSent: 0, lastManual: null, lastAuto: null };
-  config.stats.totalSent = (config.stats.totalSent || 0) + sent;
-  if (source === 'auto') {
-    config.stats.lastAuto = new Date().toISOString();
-  } else {
-    config.stats.lastManual = new Date().toISOString();
+  if (sent === 0) {
+    return { success: false, sent, failed, message: '❌ Nenhum grupo recebeu a divulgação.' };
   }
 
-  saveDonoDivulgacao(config);
+  // Preserve alterações de grupos/mensagem/horário feitas durante os envios.
+  const latestConfig = loadDonoDivulgacao();
+  latestConfig.stats = latestConfig.stats || { totalSent: 0, lastManual: null, lastAuto: null };
+  latestConfig.stats.totalSent = (latestConfig.stats.totalSent || 0) + sent;
+  if (source === 'auto') {
+    latestConfig.stats.lastAuto = new Date().toISOString();
+  } else {
+    latestConfig.stats.lastManual = new Date().toISOString();
+  }
+
+  saveDonoDivulgacao(latestConfig);
 
   return { success: true, sent, failed };
 };
@@ -84,9 +90,11 @@ const scheduleDonoDivulgacaoJob = (timeStr, bot) => {
 
         const result = await runDonoDivulgacaoSend(currentBot, null, 'auto');
         if (result.success) {
-          schedule.lastRun = { date: today, time: targetTime };
-          config.schedule = schedule;
-          saveDonoDivulgacao(config);
+          const latestConfig = loadDonoDivulgacao();
+          const latestSchedule = latestConfig.schedule || {};
+          latestSchedule.lastRun = { date: today, time: targetTime };
+          latestConfig.schedule = latestSchedule;
+          saveDonoDivulgacao(latestConfig);
         }
       } catch (e) {
         console.error('[DivDono] Erro no agendamento:', e);
@@ -108,12 +116,19 @@ export const startDonoDivulgacaoWorker = (bot) => {
   workerStarted = true;
 
   try {
-    const config = loadDonoDivulgacao();
-    if (config.schedule?.enabled && config.schedule?.time) {
-      scheduleDonoDivulgacaoJob(config.schedule.time, bot);
-    }
+    refreshDonoDivulgacaoSchedule(bot);
   } catch (e) {
     console.error('[DivDono] Erro ao iniciar worker:', e);
   }
+};
+
+export const refreshDonoDivulgacaoSchedule = (bot) => {
+  if (bot) currentBot = bot;
+  const config = loadDonoDivulgacao();
+  unscheduleDonoDivulgacaoJob();
+  if (config.schedule?.enabled && config.schedule?.time) {
+    return scheduleDonoDivulgacaoJob(config.schedule.time, bot);
+  }
+  return false;
 };
 

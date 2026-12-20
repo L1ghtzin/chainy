@@ -1,5 +1,4 @@
-import { CONFIG_FILE } from '../../utils/paths.js';
-import { readAsync, writeAsync } from '../../utils/database/io.js';
+import { updateConfigFields } from '../../utils/database.js';
 
 export default {
   name: "nomebot",
@@ -11,15 +10,12 @@ export default {
     q,
     prefix,
     command,
-    config,
     MESSAGES
   }) => {
     try {
       if (!q) return reply(MESSAGES.owner.nomebot.missingName(prefix, command));
       
-      const nextConfig = { ...(config || await readAsync(CONFIG_FILE, {})), nomebot: q };
-      
-      await writeAsync(CONFIG_FILE, nextConfig);
+      await updateConfigFields({ nomebot: q });
       
       await reply(MESSAGES.owner.nomebot.success(q));
       

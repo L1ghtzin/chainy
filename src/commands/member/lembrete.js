@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import { loadReminders, saveReminders } from '../../utils/database.js';
+import { getTimeZoneDateParts, zonedDateTimeToTimestamp } from '../../utils/timeHelpers.js';
 
-const tzFormat = (date) => new Date(date).toLocaleString('pt-BR');
+const BRAZIL_TIMEZONE = 'America/Sao_Paulo';
+const tzFormat = (date) => new Date(date).toLocaleString('pt-BR', { timeZone: BRAZIL_TIMEZONE });
 
 const parseAbsoluteDateTime = (str) => {
   if (!str) return null;
@@ -10,33 +12,32 @@ const parseAbsoluteDateTime = (str) => {
   if (m) {
     let [ , d, mo, y, h, mi ] = m;
     d = parseInt(d); mo = parseInt(mo); h = parseInt(h); mi = parseInt(mi);
-    y = y ? parseInt(y) : new Date().getFullYear();
+    y = y ? parseInt(y) : getTimeZoneDateParts(Date.now(), BRAZIL_TIMEZONE).year;
     if (y < 100) y += 2000;
-    const dt = new Date(y, mo - 1, d, h, mi, 0, 0);
-    if (!isNaN(dt.getTime())) return dt.getTime();
+    const timestamp = zonedDateTimeToTimestamp(y, mo, d, h, mi, 0, BRAZIL_TIMEZONE);
+    if (!Number.isNaN(timestamp)) return timestamp;
   }
   m = cleaned.match(/\b(\d{1,2}):(\d{2})\s+(\d{1,2})[\/](\d{1,2})(?:[\/](\d{2,4}))?\b/);
   if (m) {
     let [ , h, mi, d, mo, y ] = m;
     d = parseInt(d); mo = parseInt(mo); h = parseInt(h); mi = parseInt(mi);
-    y = y ? parseInt(y) : new Date().getFullYear();
+    y = y ? parseInt(y) : getTimeZoneDateParts(Date.now(), BRAZIL_TIMEZONE).year;
     if (y < 100) y += 2000;
-    const dt = new Date(y, mo - 1, d, h, mi, 0, 0);
-    if (!isNaN(dt.getTime())) return dt.getTime();
+    const timestamp = zonedDateTimeToTimestamp(y, mo, d, h, mi, 0, BRAZIL_TIMEZONE);
+    if (!Number.isNaN(timestamp)) return timestamp;
   }
   m = cleaned.match(/\bhoje\b\s*(\d{1,2}):(\d{2})/);
   if (m) {
-    const now = new Date();
+    const now = getTimeZoneDateParts(Date.now(), BRAZIL_TIMEZONE);
     const h = parseInt(m[1]); const mi = parseInt(m[2]);
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, mi, 0, 0);
-    return dt.getTime();
+    return zonedDateTimeToTimestamp(now.year, now.month, now.day, h, mi, 0, BRAZIL_TIMEZONE);
   }
   m = cleaned.match(/\bamanh[ãa]\b\s*(\d{1,2}):(\d{2})/);
   if (m) {
-    const now = new Date();
+    const now = getTimeZoneDateParts(Date.now(), BRAZIL_TIMEZONE);
     const h = parseInt(m[1]); const mi = parseInt(m[2]);
-    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, h, mi, 0, 0);
-    return dt.getTime();
+    const nextDate = new Date(Date.UTC(now.year, now.month - 1, now.day + 1));
+    return zonedDateTimeToTimestamp(nextDate.getUTCFullYear(), nextDate.getUTCMonth() + 1, nextDate.getUTCDate(), h, mi, 0, BRAZIL_TIMEZONE);
   }
   return null;
 };

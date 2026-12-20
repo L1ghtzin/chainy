@@ -1,4 +1,4 @@
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 // --- SISTEMA DE NOTAS ---
 import fs from 'fs';
 import path from 'path';
@@ -24,9 +24,7 @@ const getUserName = (userId) => {
 // Carregar notas
 const loadNotes = () => {
     try {
-        if (fs.existsSync(NOTES_FILE)) {
-            return JSON.parse(fs.readFileSync(NOTES_FILE, 'utf8'));
-        }
+        return loadJsonFile(NOTES_FILE, { users: {} });
     } catch (err) {
         console.error('[NOTES] Erro ao carregar:', err.message);
     }

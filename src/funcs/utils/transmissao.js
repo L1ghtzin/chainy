@@ -1,4 +1,4 @@
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 // --- SISTEMA DE TRANSMISSÃO (BROADCAST LIST) ---
 // Permite que usuários se inscrevam para receber transmissões do dono
 import fs from 'fs';
@@ -15,18 +15,14 @@ const TRANSMISSAO_FILE = path.join(__dirname, '../../../dados/database/transmiss
  */
 const loadSubscribers = () => {
     try {
-        if (fs.existsSync(TRANSMISSAO_FILE)) {
-            const data = JSON.parse(fs.readFileSync(TRANSMISSAO_FILE, 'utf8'));
-            return data;
-        }
-        return {
+        return loadJsonFile(TRANSMISSAO_FILE, {
             subscribers: [],
             stats: {
                 totalSubscribers: 0,
                 totalMessages: 0,
                 lastBroadcast: null
             }
-        };
+        });
     } catch (err) {
         console.error('[TRANSMISSAO] Erro ao carregar inscritos:', err.message);
         return {

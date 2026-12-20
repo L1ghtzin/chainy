@@ -4,21 +4,26 @@
 import fs from 'fs';
 import pathz from 'path';
 import { ensureDirectoryExists, loadJsonFile, clearJsonFileCache } from '../helpers.js';
+import { cancelPendingSave } from '../helpers/jsonIo.js';
 import { ECONOMY_FILE, LEVELING_FILE, COMMAND_ALIASES_FILE, CUSTOM_AUTORESPONSES_FILE, CMD_NOT_FOUND_FILE } from '../paths.js';
 import { isUnifiedPath, setUnifiedValue, setUnifiedValueAsync } from './unifiedConfig.js';
 import { serialize } from '../jsonSerializer.js';
+import { beginWrite, enqueueWrite, isCurrentWrite } from '../helpers/writeCoordinator.js';
 
 export function writeJsonFile(filePath, data) {
-  clearJsonFileCache(filePath);
   if (isUnifiedPath(filePath)) {
     setUnifiedValue(filePath, data);
     return true;
   }
+  let tempPath = null;
   try {
     if (data === undefined || data === null) {
       console.error(`❌ writeJsonFile: Tentativa de salvar dados nulos em ${filePath}`);
       return false;
     }
+    cancelPendingSave(filePath);
+    clearJsonFileCache(filePath);
+    const version = beginWrite(filePath);
     // Serializa uma única vez via módulo centralizado
     const result = serialize(data);
     if (!result.ok) {
@@ -26,27 +31,41 @@ export function writeJsonFile(filePath, data) {
       return false;
     }
     ensureDirectoryExists(pathz.dirname(filePath));
-    const tempPath = filePath + '.tmp';
+    tempPath = `${filePath}.${version}.tmp`;
     fs.writeFileSync(tempPath, result.json, 'utf-8');
+    if (!isCurrentWrite(filePath, version)) {
+      fs.unlinkSync(tempPath);
+      return false;
+    }
     fs.renameSync(tempPath, filePath);
+    clearJsonFileCache(filePath);
     return true;
   } catch (error) {
     console.error(`❌ Erro ao escrever JSON em ${filePath}:`, error.message);
+    if (tempPath) {
+      try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+    }
     return false;
   }
 }
 
 // ==================== WRITE QUEUE (Safe Wins) ====================
 // Fila sequencial por arquivo para evitar race conditions em escritas concorrentes.
-const _writeQueues = new Map();
 
 export function writeJsonFileQueued(filePath, data) {
-  clearJsonFileCache(filePath);
   if (isUnifiedPath(filePath)) {
     return setUnifiedValueAsync(filePath, data);
   }
+  if (data === undefined || data === null) {
+    console.error(`❌ writeJsonFileQueued: Tentativa de salvar dados nulos em ${filePath}`);
+    return Promise.resolve(false);
+  }
+  cancelPendingSave(filePath);
+  clearJsonFileCache(filePath);
+  const version = beginWrite(filePath);
 
   const performWrite = async () => {
+    let tempPath = null;
     try {
       if (data === undefined || data === null) {
         console.error(`❌ writeJsonFileQueued: Tentativa de salvar dados nulos em ${filePath}`);
@@ -58,28 +77,23 @@ export function writeJsonFileQueued(filePath, data) {
         return false;
       }
       ensureDirectoryExists(pathz.dirname(filePath));
-      const tempPath = filePath + '.tmp';
+      tempPath = `${filePath}.${version}.tmp`;
       await fs.promises.writeFile(tempPath, result.json, 'utf-8');
+      if (!isCurrentWrite(filePath, version)) {
+        await fs.promises.unlink(tempPath).catch(() => {});
+        return false;
+      }
       await fs.promises.rename(tempPath, filePath);
+      clearJsonFileCache(filePath);
       return true;
     } catch (error) {
       console.error(`❌ Erro no writeJsonFileQueued em ${filePath}:`, error.message);
+      if (tempPath) await fs.promises.unlink(tempPath).catch(() => {});
       return false;
     }
   };
 
-  const currentQueue = _writeQueues.get(filePath) || Promise.resolve();
-  const nextQueue = currentQueue.then(performWrite, performWrite);
-  _writeQueues.set(filePath, nextQueue);
-
-  // Limpa referência quando a fila termina para não vazar memória
-  nextQueue.then(() => {
-    if (_writeQueues.get(filePath) === nextQueue) {
-      _writeQueues.delete(filePath);
-    }
-  });
-
-  return nextQueue;
+  return enqueueWrite(filePath, performWrite);
 }
 
 const databaseSelfTests = [{

@@ -1,5 +1,4 @@
-import { CONFIG_FILE } from '../../utils/paths.js';
-import { readAsync, writeAsync } from '../../utils/database/io.js';
+import { updateConfigFields } from '../../utils/database.js';
 
 export default {
   name: "nomedono",
@@ -11,15 +10,12 @@ export default {
     q,
     prefix,
     command,
-    config,
     MESSAGES
   }) => {
     try {
       if (!q) return reply(MESSAGES.owner.nomedono.missingName(prefix, command));
       
-      const nextConfig = { ...(config || await readAsync(CONFIG_FILE, {})), nomedono: q };
-      
-      await writeAsync(CONFIG_FILE, nextConfig);
+      await updateConfigFields({ nomedono: q });
       
       await reply(MESSAGES.owner.nomedono.success(q));
       

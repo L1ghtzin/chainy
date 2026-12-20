@@ -107,20 +107,29 @@ export const listNoPrefix = () => {
 
 let cachedAliases = null;
 
+const normalizeAliasValue = (value) => normalizar(String(value || '')).replace(/\s+/g, '');
+
+const normalizeAliasRecord = (alias) => ({
+  ...alias,
+  alias: normalizeAliasValue(alias.alias),
+  command: typeof alias.command === 'string' ? normalizeAliasValue(alias.command) : alias.command
+});
+
 export const loadCommandAliases = () => {
   if (cachedAliases !== null) return cachedAliases;
-  cachedAliases = loadJsonFile(COMMAND_ALIASES_FILE, {
+  const aliases = loadJsonFile(COMMAND_ALIASES_FILE, {
     aliases: []
   }, true).aliases || [];
+  cachedAliases = Array.isArray(aliases) ? aliases.map(normalizeAliasRecord) : [];
   return cachedAliases;
 };
 
 export const saveCommandAliases = aliases => {
   try {
-    cachedAliases = Array.isArray(aliases) ? [...aliases] : aliases;
+    cachedAliases = Array.isArray(aliases) ? aliases.map(normalizeAliasRecord) : aliases;
     ensureDirectoryExists(DATABASE_DIR);
     debouncedSaveJson(COMMAND_ALIASES_FILE, {
-      aliases
+      aliases: cachedAliases
     }, 1000);
     return true;
   } catch (error) {
@@ -131,18 +140,21 @@ export const saveCommandAliases = aliases => {
 
 export const addAlias = (alias, command) => {
   const aliases = loadCommandAliases();
-  const index = aliases.findIndex(a => a.alias === alias);
+  const normalizedAlias = normalizeAliasValue(alias);
+  const normalizedCommand = normalizeAliasValue(command);
+  const index = aliases.findIndex(a => normalizeAliasValue(a.alias) === normalizedAlias);
   if (index !== -1) {
-    aliases[index].command = command;
+    aliases[index].command = normalizedCommand;
   } else {
-    aliases.push({ alias, command });
+    aliases.push({ alias: normalizedAlias, command: normalizedCommand });
   }
   return saveCommandAliases(aliases);
 };
 
 export const removeAlias = (alias) => {
   const aliases = loadCommandAliases();
-  const newAliases = aliases.filter(a => a.alias !== alias);
+  const normalizedAlias = normalizeAliasValue(alias);
+  const newAliases = aliases.filter(a => normalizeAliasValue(a.alias) !== normalizedAlias);
   return saveCommandAliases(newAliases);
 };
 
@@ -210,6 +222,12 @@ export const addCommandLimit = (commandName, maxUses, timeFrame) => {
       return {
         success: false,
         message: '❌ Formato de tempo inválido! Use formatos como: 30m (30 minutos), 1h (1 hora), 1d (1 dia)'
+      };
+    }
+    if (parseTimeFrame(timeFrame) <= 0) {
+      return {
+        success: false,
+        message: '❌ O período deve ser maior que zero!'
       };
     }
     
@@ -310,6 +328,11 @@ export const checkCommandLimit = (commandName, userId) => {
         message: null
       };
     }
+
+    const timeFrameMs = parseTimeFrame(commandLimit.timeFrame);
+    if (timeFrameMs <= 0) {
+      return { limited: false, message: null };
+    }
     
     limitsData.users[cmdName] = limitsData.users[cmdName] || {};
     const userUsage = limitsData.users[cmdName][userId] || { uses: 0, resetTime: 0 };
@@ -318,7 +341,7 @@ export const checkCommandLimit = (commandName, userId) => {
     
     if (now >= userUsage.resetTime) {
       userUsage.uses = 0;
-      userUsage.resetTime = now + parseTimeFrame(commandLimit.timeFrame);
+      userUsage.resetTime = now + timeFrameMs;
     }
     
     if (userUsage.uses >= commandLimit.maxUses) {

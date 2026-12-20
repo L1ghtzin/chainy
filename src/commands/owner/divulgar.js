@@ -1,5 +1,7 @@
 import { readAsync, writeAsync } from '../../utils/database/io.js';
 import { generateWAMessageFromContent } from 'baileys';
+import { DONO_DIVULGACAO_FILE } from '../../utils/paths.js';
+import { refreshDonoDivulgacaoSchedule } from '../../workers/donoDivulgacaoWorker.js';
 export default {
   name: "divulgar",
   description: "Comandos de divulgação do dono do bot",
@@ -52,8 +54,21 @@ export default {
     if (cmd === 'divdono') {
       const sub = (args[0] || '').toLowerCase();
       const rest = args.slice(1).join(' ').trim();
-      const configPath = DATABASE_DIR + '/dono_divulgacao.json';
-      const config = await readAsync(configPath, { groups: [], savedMessage: '', scheduleTime: null });
+      const configPath = DONO_DIVULGACAO_FILE;
+      const config = await readAsync(configPath, {
+        groups: [],
+        message: '',
+        schedule: { enabled: false, time: null, lastRun: null }
+      });
+      // Compatibilidade com a configuração antiga, que usava outro schema.
+      config.message = config.message || config.savedMessage || '';
+      config.schedule = config.schedule || { enabled: false, time: null, lastRun: null };
+      if (!config.schedule.time && config.scheduleTime) {
+        config.schedule.time = config.scheduleTime;
+        config.schedule.enabled = true;
+      } else {
+        config.schedule.enabled = Boolean(config.schedule.enabled && config.schedule.time);
+      }
       const groups = Array.isArray(config.groups) ? config.groups : [];
 
       if (!sub || sub === 'help') return reply(MESSAGES.owner.owner_broadcast.divdono.help(prefix));
@@ -110,29 +125,36 @@ export default {
       if (sub === 'time' || sub === 'horario') {
         if (!rest) return reply(MESSAGES.owner.owner_broadcast.divdono.time.usage(prefix));
         if (rest.toLowerCase() === 'off') {
-          config.scheduleTime = null;
+          config.schedule.enabled = false;
+          config.schedule.time = null;
           await writeAsync(configPath, config);
+          refreshDonoDivulgacaoSchedule(bot);
           return reply(MESSAGES.owner.owner_broadcast.divdono.time.off);
         }
         if (!/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/.test(rest)) {
           return reply(MESSAGES.owner.owner_broadcast.divdono.time.invalid);
         }
-        config.scheduleTime = rest;
+        config.schedule = {
+          ...config.schedule,
+          enabled: true,
+          time: rest
+        };
         await writeAsync(configPath, config);
+        refreshDonoDivulgacaoSchedule(bot);
         return reply(MESSAGES.owner.owner_broadcast.divdono.time.success(rest));
       }
 
       if (sub === 'status') {
         return reply(MESSAGES.owner.owner_broadcast.divdono.status.text(
           groups.length, 
-          config.savedMessage ? 'Sim ✅' : 'Não ❌', 
-          config.scheduleTime ? `Sim, às ${config.scheduleTime}` : 'Desativado'
+          config.message ? 'Sim ✅' : 'Não ❌',
+          config.schedule?.time ? `Sim, às ${config.schedule.time}` : 'Desativado'
         ));
       }
 
       if (sub === 'send' || sub === 'enviar') {
         if (!groups.length) return reply(MESSAGES.owner.owner_broadcast.divdono.send.empty);
-        const messageText = rest || config.savedMessage;
+        const messageText = rest || config.message;
         if (!messageText) return reply(MESSAGES.owner.owner_broadcast.divdono.send.missingMsg(prefix));
         
         reply(MESSAGES.owner.owner_broadcast.divdono.send.start(groups.length));

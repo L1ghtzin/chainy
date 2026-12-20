@@ -42,8 +42,8 @@ export async function dispatchCommand(ctx) {
     if (cmdNotFoundConfig.enabled) {
       const userName = pushname || getUserName(sender);
       const commandName = command || body.trim().slice(groupPrefix.length).split(/ +/).shift().trim();
-      const topSimilar = getTopSimilarCommands(commandName);
-      const totalCommands = getTotalCommands();
+      const topSimilar = await getTopSimilarCommands(commandName);
+      const totalCommands = await getTotalCommands();
       const messages = MESSAGES.middleware.commandDispatcher;
       
       let msg = messages.notFoundTotal(totalCommands);

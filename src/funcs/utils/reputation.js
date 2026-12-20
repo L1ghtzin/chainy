@@ -1,4 +1,4 @@
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 // --- SISTEMA DE REPUTAÇÃO E DENÚNCIAS ---
 import fs from 'fs';
 import path from 'path';
@@ -30,9 +30,7 @@ const getUserName = (userId) => {
 // Carregar dados de reputação
 const loadReputation = () => {
     try {
-        if (fs.existsSync(REP_FILE)) {
-            return JSON.parse(fs.readFileSync(REP_FILE, 'utf8'));
-        }
+        return loadJsonFile(REP_FILE, { users: {}, history: [] });
     } catch (err) {
         console.error('[REPUTATION] Erro ao carregar:', err.message);
     }
@@ -213,9 +211,7 @@ const getRepRanking = (limit = 10) => {
 // Carregar denúncias
 const loadReports = () => {
     try {
-        if (fs.existsSync(REPORTS_FILE)) {
-            return JSON.parse(fs.readFileSync(REPORTS_FILE, 'utf8'));
-        }
+        return loadJsonFile(REPORTS_FILE, { reports: [], resolved: [] });
     } catch (err) {
         console.error('[REPORTS] Erro ao carregar:', err.message);
     }

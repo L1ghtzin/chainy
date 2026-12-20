@@ -105,6 +105,7 @@ class RentalExpirationManager {
       let warningCount = 0;
       let finalWarningCount = 0;
       let expiredCount = 0;
+      const rentalChanges = new Map();
 
       for (const [groupId, groupInfo] of Object.entries(rentalData.groups)) {
         try {
@@ -118,21 +119,40 @@ class RentalExpirationManager {
           // Process different notification levels
           if (daysUntilExpiry <= 0) {
             // Rental has expired
-            await this.processExpiredRental(groupId, groupInfo, rentalData);
-            expiredCount++;
+            if (!groupInfo.expiredProcessedAt) {
+              const processed = await this.processExpiredRental(groupId, groupInfo, rentalData);
+              if (processed) {
+                groupInfo.expiredProcessedAt = new Date().toISOString();
+                groupInfo.lastNotified = 'expired';
+                rentalChanges.set(groupId, {
+                  expiresAt: groupInfo.expiresAt,
+                  fields: {
+                    expiredProcessedAt: groupInfo.expiredProcessedAt,
+                    lastNotified: 'expired'
+                  }
+                });
+                expiredCount++;
+              }
+            }
           } else if (daysUntilExpiry <= this.config.finalWarningDays) {
             // Final warning
             if (groupInfo.lastNotified !== 'final') {
-              await this.sendExpirationNotification(groupId, 'final', daysUntilExpiry);
-              groupInfo.lastNotified = 'final';
-              finalWarningCount++;
+              const sent = await this.sendExpirationNotification(groupId, 'final', daysUntilExpiry);
+              if (sent) {
+                groupInfo.lastNotified = 'final';
+                rentalChanges.set(groupId, { expiresAt: groupInfo.expiresAt, fields: { lastNotified: 'final' } });
+                finalWarningCount++;
+              }
             }
           } else if (daysUntilExpiry <= this.config.warningDays) {
             // Initial warning
             if (groupInfo.lastNotified !== 'warning') {
-              await this.sendExpirationNotification(groupId, 'warning', daysUntilExpiry);
-              groupInfo.lastNotified = 'warning';
-              warningCount++;
+              const sent = await this.sendExpirationNotification(groupId, 'warning', daysUntilExpiry);
+              if (sent) {
+                groupInfo.lastNotified = 'warning';
+                rentalChanges.set(groupId, { expiresAt: groupInfo.expiresAt, fields: { lastNotified: 'warning' } });
+                warningCount++;
+              }
             }
           }
 
@@ -144,8 +164,15 @@ class RentalExpirationManager {
         }
       }
 
-      // Save updated rental data
-      await this.saveRentalData(rentalData);
+      // Releia antes de salvar: uma renovação feita enquanto notificávamos
+      // não pode ser sobrescrita pelo snapshot antigo desta varredura.
+      const latestRentalData = await this.loadRentalData();
+      for (const [groupId, change] of rentalChanges) {
+        const latestGroup = latestRentalData.groups?.[groupId];
+        if (!latestGroup || String(latestGroup.expiresAt) !== String(change.expiresAt)) continue;
+        Object.assign(latestGroup, change.fields);
+      }
+      await this.saveRentalData(latestRentalData);
 
       // Update stats
       this.stats.warningsSent += warningCount;
@@ -164,37 +191,46 @@ class RentalExpirationManager {
 
   async processExpiredRental(groupId, groupInfo, rentalData) {
     try {
-      const groupMetadata = await this.bot.groupMetadata(groupId).catch(() => null);
+      let groupMetadata;
+      try {
+        groupMetadata = await this.bot.groupMetadata(groupId);
+      } catch (error) {
+        // Uma queda de conexão não prova que o grupo deixou de existir.
+        await this.log(`Não foi possível consultar o grupo ${groupId}; mantendo o aluguel para tentar novamente: ${error.message}`);
+        return false;
+      }
       
       if (!groupMetadata) {
-        await this.log(`Group ${groupId} not found, removing from rental data`);
-        delete rentalData.groups[groupId];
-        return;
+        await this.log(`Metadados ausentes para ${groupId}; mantendo o aluguel para tentar novamente`);
+        return false;
       }
 
       // Send expiration notification to group
       if (this.config.enableNotifications) {
-        await this.sendExpirationNotification(groupId, 'expired', 0);
+        const sent = await this.sendExpirationNotification(groupId, 'expired', 0);
+        if (!sent) return false;
       }
 
       // Auto-cleanup after delay
       if (this.config.enableAutoCleanup) {
         setTimeout(async () => {
-          await this.performAutoCleanup(groupId, groupMetadata);
+          await this.performAutoCleanup(groupId, groupMetadata, groupInfo.expiresAt);
         }, this.config.cleanupDelayHours * 60 * 60 * 1000);
       }
 
       await this.log(`Rental expired for group: ${groupMetadata.subject} (${groupId})`);
+      return true;
     } catch (error) {
       console.error(`❌ Error processing expired rental for group ${groupId}:`, error);
       await this.log(`Error processing expired rental for group ${groupId}: ${error.message}`);
+      return false;
     }
   }
 
   async sendExpirationNotification(groupId, type, daysUntilExpiry) {
     try {
-      const groupMetadata = await this.bot.groupMetadata(groupId).catch(() => null);
-      if (!groupMetadata) return;
+      const groupMetadata = await this.bot.groupMetadata(groupId);
+      if (!groupMetadata) return false;
 
       const ownerInfo = await this.getOwnerInfo();
       const message = this.buildExpirationMessage(type, daysUntilExpiry, groupMetadata, ownerInfo);
@@ -203,12 +239,14 @@ class RentalExpirationManager {
       const target = rentalData.notificationTarget || 'ambos';
 
       // Send to group
+      let sent = false;
       if (target === 'grupo' || target === 'ambos') {
-        await this.bot.sendMessage(groupId, {
-          text: message
-        }).catch(error => {
+        try {
+          await this.bot.sendMessage(groupId, { text: message });
+          sent = true;
+        } catch (error) {
           console.error(`❌ Failed to send message to group ${groupId}:`, error);
-        });
+        }
       }
 
       // Also send to group admins
@@ -217,18 +255,21 @@ class RentalExpirationManager {
         const admins = participants.filter(p => p.admin === 'admin' || p.admin === 'superadmin');
         
         for (const admin of admins) {
-          await this.bot.sendMessage(admin.id, {
-            text: message
-          }).catch(error => {
+          try {
+            await this.bot.sendMessage(admin.id, { text: message });
+            sent = true;
+          } catch (error) {
             console.error(`❌ Failed to send message to admin ${admin.id}:`, error);
-          });
+          }
         }
       }
 
       await this.log(`Sent ${type} notification to group: ${groupMetadata.subject} (${groupId}) target: ${target}`);
+      return sent;
     } catch (error) {
       console.error(`❌ Error sending ${type} notification to group ${groupId}:`, error);
       await this.log(`Error sending ${type} notification to group ${groupId}: ${error.message}`);
+      return false;
     }
   }
 
@@ -286,8 +327,17 @@ ${footer}
 🤖 *Este é uma notificação automática do sistema de aluguel.*`;
   }
 
-  async performAutoCleanup(groupId, groupMetadata) {
+  async performAutoCleanup(groupId, groupMetadata, expectedExpiresAt = null) {
     try {
+      const currentRentalData = await this.loadRentalData();
+      const currentGroup = currentRentalData.groups?.[groupId];
+      if (!currentGroup || (expectedExpiresAt !== null && String(currentGroup.expiresAt) !== String(expectedExpiresAt))) {
+        return;
+      }
+      if (currentGroup.expiresAt === 'permanent' || new Date(currentGroup.expiresAt) > new Date()) {
+        return;
+      }
+
       // Send final goodbye message
       const goodbyeMessage = `
 👋 **ATÉ LOGO, ${groupMetadata.subject.toUpperCase()}!**

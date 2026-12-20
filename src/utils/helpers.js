@@ -39,6 +39,7 @@ export {
   loadJsonFileSafe,
   saveJsonFileSafe,
   saveJsonFileAsync,
+  cancelPendingSave,
   debouncedSaveJson,
   flushAllDebouncedSaves
 } from './helpers/jsonIo.js';

@@ -4,7 +4,8 @@
 import fs from 'fs';
 import pathz from 'path';
 import { PREFIX } from '../../config.js';
-import { ensureDirectoryExists, loadJsonFile, normalizar, getUserName, isUserId, isValidJid, isGroupId, buildUserId, getLidFromJidCached, getJidFromLid, idsMatch, debouncedSaveJson } from '../helpers.js';
+import { ensureDirectoryExists, loadJsonFile, loadJsonFileAsync, normalizar, getUserName, isUserId, isValidJid, isGroupId, buildUserId, getLidFromJidCached, getJidFromLid, idsMatch, debouncedSaveJson } from '../helpers.js';
+import { writeJsonFileAsync } from '../asyncFs.js';
 import { writeJsonFile, writeJsonFileQueued } from './_core.js';
 import {
   DATABASE_DIR,
@@ -24,6 +25,19 @@ import {
   MODO_LITE_FILE,
   CONFIG_FILE
 } from '../paths.js';
+
+let configMutationQueue = Promise.resolve();
+let donoDivulgacaoLegacyChecked = false;
+
+export const updateConfigFields = (updates) => {
+  const operation = configMutationQueue.then(async () => {
+    const currentConfig = await loadJsonFileAsync(CONFIG_FILE, {});
+    const nextConfig = { ...(currentConfig || {}), ...updates };
+    return writeJsonFileAsync(CONFIG_FILE, nextConfig);
+  });
+  configMutationQueue = operation.catch(() => {});
+  return operation;
+};
 
 // ==================== MSG PREFIX ====================
 
@@ -251,13 +265,53 @@ export const saveDivulgacao = (data) => {
 };
 
 export const loadDonoDivulgacao = () => {
-  return loadJsonFile(DONO_DIVULGACAO_FILE, {
+  const defaults = {
     groups: [],
     message: '',
     schedule: { enabled: false, time: null, lastRun: null },
     stats: { totalSent: 0, lastManual: null, lastAuto: null },
     createdAt: new Date().toISOString()
-  });
+  };
+  const loadedData = loadJsonFile(DONO_DIVULGACAO_FILE, defaults);
+  const data = loadedData && typeof loadedData === 'object' && !Array.isArray(loadedData)
+    ? loadedData
+    : { ...defaults };
+  data.groups = Array.isArray(data.groups) ? data.groups : [];
+  data.schedule = data.schedule && typeof data.schedule === 'object' ? data.schedule : {};
+  if (!donoDivulgacaoLegacyChecked) {
+    donoDivulgacaoLegacyChecked = true;
+    const legacyPath = pathz.join(DATABASE_DIR, 'dono_divulgacao.json');
+    if (fs.existsSync(legacyPath)) {
+      const legacy = loadJsonFile(legacyPath, {});
+      let migrated = false;
+      if (Array.isArray(legacy.groups) && data.groups.length === 0 && legacy.groups.length > 0) {
+        data.groups = legacy.groups;
+        migrated = true;
+      }
+      if (!data.message && legacy.savedMessage) {
+        data.message = legacy.savedMessage;
+        migrated = true;
+      }
+      if (!data.schedule?.time && legacy.scheduleTime) {
+        data.schedule = data.schedule || {};
+        data.schedule.time = legacy.scheduleTime;
+        data.schedule.enabled = true;
+        migrated = true;
+      }
+      if (migrated) debouncedSaveJson(DONO_DIVULGACAO_FILE, data, 0);
+    }
+  }
+  data.groups = Array.isArray(data.groups) ? data.groups : [];
+  data.message = data.message || data.savedMessage || '';
+  data.schedule = data.schedule && typeof data.schedule === 'object' ? data.schedule : {};
+  if (!data.schedule.time && data.scheduleTime) {
+    data.schedule.time = data.scheduleTime;
+    data.schedule.enabled = true;
+  } else {
+    data.schedule.enabled = Boolean(data.schedule.enabled && data.schedule.time);
+  }
+  data.stats = data.stats && typeof data.stats === 'object' ? data.stats : { ...defaults.stats };
+  return data;
 };
 
 export const saveDonoDivulgacao = (data) => {

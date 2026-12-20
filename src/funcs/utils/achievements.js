@@ -1,4 +1,4 @@
-import { debouncedSaveJson } from '../../utils/helpers.js';
+import { debouncedSaveJson, loadJsonFile } from '../../utils/helpers.js';
 // --- SISTEMA DE CONQUISTAS ---
 import fs from 'fs';
 import path from 'path';
@@ -293,9 +293,7 @@ const ACHIEVEMENTS = {
 // Carregar dados de conquistas
 const loadAchievements = () => {
     try {
-        if (fs.existsSync(ACHIEVEMENTS_FILE)) {
-            return JSON.parse(fs.readFileSync(ACHIEVEMENTS_FILE, 'utf8'));
-        }
+        return loadJsonFile(ACHIEVEMENTS_FILE, { users: {}, stats: {} });
     } catch (err) {
         console.error('[ACHIEVEMENTS] Erro ao carregar:', err.message);
     }

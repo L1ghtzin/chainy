@@ -8,7 +8,7 @@ let _commandListCache = null;
 let _commandNGramsCache = null;
 
 // Inicializa o cache de comandos assincronamente ao carregar o módulo
-getAllCommandList().then(list => {
+const commandSearchReady = getAllCommandList().then(list => {
   _commandListCache = list;
   _commandNGramsCache = list.map(cmd => ({
     command: cmd,
@@ -16,7 +16,11 @@ getAllCommandList().then(list => {
   }));
 }).catch(err => {
   console.error('Erro ao inicializar cache de comandos:', err);
+  _commandListCache = [];
+  _commandNGramsCache = [];
 });
+
+export const waitForCommandSearch = () => commandSearchReady;
 
 export function getCommandListCached() {
   return _commandListCache || [];
@@ -49,7 +53,8 @@ function fuzzySimilarity(targetNGrams, targetLength, commandObj) {
 /**
  * Busca comandos similares ao digitado pelo usuário
  */
-export function Commands(targetWord, prefix = '.') {
+export async function Commands(targetWord, prefix = '.') {
+  await commandSearchReady;
   try {
     if (!_commandNGramsCache) return { command: null, similarity: 0, suggested: null };
     
@@ -88,14 +93,16 @@ export function Commands(targetWord, prefix = '.') {
 /**
  * Conta o total de comandos disponíveis no bot
  */
-export function getTotalCommands() {
+export async function getTotalCommands() {
+  await commandSearchReady;
   return getCommandListCached().length;
 }
 
 /**
  * Retorna os top N comandos mais similares
  */
-export function getTopSimilarCommands(target, limit = 3) {
+export async function getTopSimilarCommands(target, limit = 3) {
+  await commandSearchReady;
   try {
     if (!_commandNGramsCache) return [];
     

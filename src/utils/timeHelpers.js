@@ -56,6 +56,34 @@ export const normalizeScheduleTime = (timeStr) => {
   return validation.timeStr;
 };
 
+const getTimeZoneParts = (timestamp, timeZone) => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(new Date(timestamp));
+  return Object.fromEntries(parts.filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
+};
+
+export const getTimeZoneDateParts = (timestamp = Date.now(), timeZone = 'America/Sao_Paulo') =>
+  getTimeZoneParts(timestamp, timeZone);
+
+/** Converte um horário de parede em um timestamp, independente de process.env.TZ. */
+export const zonedDateTimeToTimestamp = (year, month, day, hour, minute, second = 0, timeZone = 'America/Sao_Paulo') => {
+  let timestamp = Date.UTC(year, month - 1, day, hour, minute, second);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const parts = getTimeZoneParts(timestamp, timeZone);
+    const wallTimestamp = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    timestamp = Date.UTC(year, month - 1, day, hour, minute, second) - (wallTimestamp - timestamp);
+  }
+  return timestamp;
+};
+
 export const hasRunForScheduleToday = (entry, today, targetTime) => {
   if (!entry) return false;
   if (typeof entry === 'string') {

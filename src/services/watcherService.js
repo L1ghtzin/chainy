@@ -18,6 +18,8 @@ const __dirname = dirname(__filename);
 const WATCHER_AUTH_DIR = path.join(__dirname, '..', '..', 'dados', 'database', 'watcher-qr-code');
 
 let watcherSock = null;
+let watcherStartPromise = null;
+let watcherReconnectTimer = null;
 const recentRepassedKeys = new Set();
 
 /**
@@ -68,7 +70,7 @@ async function getWAVersion() {
 /**
  * Inicializa o Sensor Sombra Watcher.
  */
-export async function startWatcher(codeMode = false, phoneNumber = null, ownerJid = null) {
+async function createWatcher(codeMode = false, phoneNumber = null, ownerJid = null) {
     try {
         await fs.promises.mkdir(WATCHER_AUTH_DIR, { recursive: true });
         const { state, saveCreds } = await useMultiFileAuthState(WATCHER_AUTH_DIR, makeCacheableSignalKeyStore);
@@ -93,7 +95,7 @@ export async function startWatcher(codeMode = false, phoneNumber = null, ownerJi
             }
         });
 
-        watcherSock = makeWASocket({
+        const createdWatcherSock = makeWASocket({
             version,
             auth: state,
             logger: watcherLogger,
@@ -102,10 +104,11 @@ export async function startWatcher(codeMode = false, phoneNumber = null, ownerJi
             generateHighQualityLinkPreview: false
         });
 
-        global.sockWatcher = watcherSock;
-        watcherSock.ev.on('creds.update', saveCreds);
+        watcherSock = createdWatcherSock;
+        global.sockWatcher = createdWatcherSock;
+        createdWatcherSock.ev.on('creds.update', saveCreds);
 
-        watcherSock.ev.on('connection.update', async (update) => {
+        createdWatcherSock.ev.on('connection.update', async (update) => {
             const { connection, lastDisconnect } = update;
             if (connection === 'close') {
                 const statusCode = lastDisconnect?.error ? new Boom(lastDisconnect.error)?.output?.statusCode : null;
@@ -113,16 +116,27 @@ export async function startWatcher(codeMode = false, phoneNumber = null, ownerJi
                 const isConflict = statusCode === DisconnectReason.connectionReplaced || reasonTag === 'conflict' || lastDisconnect?.error?.output?.payload?.error === 'Conflict';
                 const shouldReconnect = Boolean(lastDisconnect?.error) && !isConflict && statusCode !== DisconnectReason.loggedOut && statusCode !== DisconnectReason.badSession;
 
+                const isCurrentSocket = watcherSock === createdWatcherSock && global.sockWatcher === createdWatcherSock;
                 console.log(`👁️ [WATCHER] Conexão fechada (Código: ${statusCode || 'N/A'}). Reconectando: ${shouldReconnect}`);
+                if (!isCurrentSocket) return;
                 global.sockWatcher = watcherSock = null;
 
-                if (shouldReconnect) setTimeout(() => startWatcher(codeMode, phoneNumber, ownerJid), 5000);
+                if (shouldReconnect && !watcherReconnectTimer) {
+                    watcherReconnectTimer = setTimeout(() => {
+                        watcherReconnectTimer = null;
+                        if (!watcherSock) startWatcher(codeMode, phoneNumber, ownerJid);
+                    }, 5000);
+                }
             } else if (connection === 'open') {
+                if (watcherReconnectTimer) {
+                    clearTimeout(watcherReconnectTimer);
+                    watcherReconnectTimer = null;
+                }
                 console.log(`👁️ [WATCHER] Sensor Sombra conectado e vigiando!`);
             }
         });
 
-        watcherSock.ev.on('messages.upsert', async (m) => {
+        createdWatcherSock.ev.on('messages.upsert', async (m) => {
             if (m.type !== 'notify' && m.type !== 'append') return;
             if (!Array.isArray(m.messages)) return;
 
@@ -151,8 +165,8 @@ export async function startWatcher(codeMode = false, phoneNumber = null, ownerJi
         if (codeMode && !hasSession && phoneNumber) {
             setTimeout(async () => {
                 try {
-                    if (!watcherSock || typeof watcherSock.requestPairingCode !== 'function') return;
-                    const code = await watcherSock.requestPairingCode(phoneNumber);
+                    if (watcherSock !== createdWatcherSock || typeof createdWatcherSock.requestPairingCode !== 'function') return;
+                    const code = await createdWatcherSock.requestPairingCode(phoneNumber);
                     console.log(`\n👁️ =============================================================\n🔑 CÓDIGO DE PAREAMENTO DO WATCHER: ${code}\n=============================================================\n`);
 
                     if (global.sockAdmin && ownerJid) {
@@ -171,4 +185,15 @@ export async function startWatcher(codeMode = false, phoneNumber = null, ownerJi
         console.error(`👁️ [WATCHER] Erro crítico ao criar socket: ${err.message}`);
         return null;
     }
+}
+
+export function startWatcher(codeMode = false, phoneNumber = null, ownerJid = null) {
+    if (watcherSock) return Promise.resolve(watcherSock);
+    if (watcherStartPromise) return watcherStartPromise;
+
+    watcherStartPromise = createWatcher(codeMode, phoneNumber, ownerJid)
+        .finally(() => {
+            watcherStartPromise = null;
+        });
+    return watcherStartPromise;
 }

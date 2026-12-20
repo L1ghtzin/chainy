@@ -283,7 +283,9 @@ export default {
       const timeMatch = args[1].toLowerCase().match(/^(\d+)(s|m|h)$/);
       const action = args[2].toLowerCase();
 
-      if (isNaN(limit) || !timeMatch || !['ban', 'adv'].includes(action)) return reply(MESSAGES.admin.group_management.config.limitInvalid);
+      if (isNaN(limit) || limit <= 0 || !timeMatch || !['ban', 'adv'].includes(action) || Number(timeMatch[1]) <= 0) {
+        return reply(MESSAGES.admin.group_management.config.limitInvalid);
+      }
       
       let seconds = parseInt(timeMatch[1]);
       if (timeMatch[2] === 'm') seconds *= 60;

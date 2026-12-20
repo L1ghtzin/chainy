@@ -6,6 +6,8 @@ import { ECONOMY_FILE, LEVELING_FILE } from '../paths.js';
 import { migrateAndValidatePet } from './economyPets.js';
 import { ensureShopDefaults } from './economyShop.js';
 
+let economyCache = null;
+
 // ====== Leveling Helpers (usados aqui e exportados) ======
 
 export function calculateNextLevelXp(level) {
@@ -26,8 +28,12 @@ export function getPatent(level, patents) {
 export function loadEconomy() {
   const defaultEconomy = { users: {}, shop: {}, jobCatalog: {}, stockMarket: {}, treasury: 0, auctions: [], lottery: null };
   try {
+    if (economyCache) return economyCache;
     const data = loadJsonFileSafe(ECONOMY_FILE, defaultEconomy);
-    if (!data || typeof data !== 'object') return defaultEconomy;
+    if (!data || typeof data !== 'object') {
+      economyCache = defaultEconomy;
+      return economyCache;
+    }
     if (!data.users || typeof data.users !== 'object') data.users = {};
     if (!data.shop || typeof data.shop !== 'object') data.shop = {};
     if (!data.jobCatalog || typeof data.jobCatalog !== 'object') data.jobCatalog = {};
@@ -36,10 +42,12 @@ export function loadEconomy() {
       console.log('🔧 Sistema de migração detectou e corrigiu dados faltantes/incorretos');
       saveEconomy(data);
     }
-    return data;
+    economyCache = data;
+    return economyCache;
   } catch (error) {
     console.error('❌ Erro crítico ao carregar economia:', error.message);
-    return defaultEconomy;
+    economyCache = defaultEconomy;
+    return economyCache;
   }
 }
 
@@ -49,6 +57,7 @@ export function saveEconomy(data) {
       console.error('❌ Tentativa de salvar economia com dados inválidos');
       return false;
     }
+    economyCache = data;
     debouncedSaveJson(ECONOMY_FILE, data, 5000);
     return true;
   } catch (e) {
@@ -102,6 +111,10 @@ export function createDefaultEcoUser() {
 }
 
 export function migrateAndValidateEcoUser(user) {
+  if (!user || typeof user !== 'object' || Array.isArray(user)) {
+    user = createDefaultEcoUser();
+  }
+
   const validateNumber = (value, defaultValue = 0, min = 0, max = Infinity) => {
     if (typeof value !== 'number' || isNaN(value)) return defaultValue;
     return Math.max(min, Math.min(max, Math.floor(value)));
