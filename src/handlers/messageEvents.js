@@ -40,6 +40,7 @@ export async function handleMessagesUpsert(ChainySock, m, { messageQueue, proces
   // entre o Watcher e a conexão nativa, eliminando qualquer atraso artificial.
   const messagesToProcess = m.messages.filter(info => {
     if (isNoSessionDecryptMessage(info)) return false;
+    if (m.type === "append" && info.messageStubType !== 172) return false;
     
     const msgId = info.key?.id;
     if (!msgId) return true; // Se não tem ID, deixa passar

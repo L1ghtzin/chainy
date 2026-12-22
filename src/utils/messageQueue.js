@@ -9,13 +9,13 @@ class MessageQueue {
         this.batchSize = batchSize;
         this.messagesPerBatch = messagesPerBatch;
         this.activeWorkers = 0;
-        this.isProcessing = false;
+        this.isProcessing = true;
         this.errorHandler = null;
         // Serialização por chat: mensagens do mesmo chat (grupo/PV) são
         // processadas em ordem, uma por vez. Sem isso, dois comandos do
         // mesmo grupo rodavam em paralelo (worker pool) e o save mais
         // recente de groupData sobrescrevia as mutações do outro.
-        this.chatLocks = new Map();
+        this.chatLocks = new Set();
         this.stats = {
             totalProcessed: 0,
             totalErrors: 0,
@@ -44,9 +44,7 @@ class MessageQueue {
             
             this.stats.currentQueueLength = this.queue.length;
             
-            if (this.activeWorkers < this.maxWorkers) {
-                this.startProcessing();
-            }
+            this.processQueue();
         });
     }
 
@@ -63,65 +61,46 @@ class MessageQueue {
         this.startProcessing();
     }
 
+    pause() {
+        this.stopProcessing();
+    }
+
     processQueue() {
-        while (this.isProcessing && this.activeWorkers < this.maxWorkers && this.queue.length > 0) {
+        while (this.isProcessing && this.activeWorkers < this.maxWorkers) {
+            const index = this.queue.findIndex(({ message }) =>
+                !this.chatLocks.has(message?.key?.remoteJid));
+            if (index === -1) return;
+
+            const [item] = this.queue.splice(index, 1);
+            const chatKey = item.message?.key?.remoteJid;
+            if (chatKey) this.chatLocks.add(chatKey);
             this.activeWorkers++;
-            this.runWorker();
-        }
-    }
-
-    async runWorker() {
-        while (this.isProcessing && this.queue.length > 0) {
-            const item = this.queue.shift();
             this.stats.currentQueueLength = this.queue.length;
-            if (!item) continue;
-
-            const startTime = Date.now();
-            try {
-                await this.processItem(item);
-                this.stats.totalProcessed++;
-            } catch (error) {
-                this.stats.totalErrors++;
-            } finally {
-                const duration = Date.now() - startTime;
-                this.stats.batchesProcessed++;
-                this.stats.avgBatchTime = 
-                    (this.stats.avgBatchTime * (this.stats.batchesProcessed - 1) + duration) / 
-                    this.stats.batchesProcessed;
-            }
+            void this.runWorker(item, chatKey);
         }
-        this.activeWorkers--;
     }
 
-    /**
-     * Executa fn em série para o chat indicado (encadeia na promise anterior).
-     * A entrada se auto-remove do Map quando a cadeia assenta e ninguém
-     * encadeou mais nada em cima dela.
-     */
-    _runSerialized(chatKey, fn) {
-        const previous = this.chatLocks.get(chatKey) ?? Promise.resolve();
-        const run = previous.then(fn, fn);
-        const next = run.then(() => {}, () => {});
-        next.then(() => {
-            if (this.chatLocks.get(chatKey) === next) this.chatLocks.delete(chatKey);
-        });
-        this.chatLocks.set(chatKey, next);
-        return run;
-    }
-
-    async processItem(item) {
-        const { message, processor, resolve, reject } = item;
-        const chatKey = message?.key?.remoteJid || null;
+    async runWorker(item, chatKey) {
+        const startTime = Date.now();
         try {
-            const result = chatKey
-                ? await this._runSerialized(chatKey, () => processor(message))
-                : await processor(message);
-            resolve(result);
-            return result;
+            const result = await item.processor(item.message);
+            this.stats.totalProcessed++;
+            item.resolve(result);
         } catch (error) {
-            await this.handleProcessingError(item, error);
-            reject(error);
-            throw error;
+            this.stats.totalErrors++;
+            try {
+                await this.handleProcessingError(item, error);
+            } finally {
+                item.reject(error);
+            }
+        } finally {
+            const duration = Date.now() - startTime;
+            this.stats.batchesProcessed++;
+            this.stats.avgBatchTime +=
+                (duration - this.stats.avgBatchTime) / this.stats.batchesProcessed;
+            if (chatKey) this.chatLocks.delete(chatKey);
+            this.activeWorkers--;
+            this.processQueue();
         }
     }
 
@@ -158,8 +137,8 @@ class MessageQueue {
             uptime: uptime,
             throughput: this.stats.totalProcessed > 0 ?
                 (this.stats.totalProcessed / (uptime / 1000)).toFixed(2) : 0,
-            errorRate: this.stats.totalProcessed > 0 ?
-                ((this.stats.totalErrors / this.stats.totalProcessed) * 100).toFixed(2) : 0
+            errorRate: (this.stats.totalProcessed + this.stats.totalErrors) > 0 ?
+                ((this.stats.totalErrors / (this.stats.totalProcessed + this.stats.totalErrors)) * 100).toFixed(2) : 0
         };
     }
 }
