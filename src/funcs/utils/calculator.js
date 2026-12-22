@@ -83,19 +83,10 @@ const tokenize = (expression) => {
         
         // Números (incluindo decimais e notação científica)
         if (/[0-9.]/.test(char)) {
-            current += char;
-            i++;
-            while (i < expression.length && /[0-9.eE+-]/.test(expression[i])) {
-                // Verificar notação científica
-                if ((expression[i] === '+' || expression[i] === '-') && 
-                    !(expression[i-1] === 'e' || expression[i-1] === 'E')) {
-                    break;
-                }
-                current += expression[i];
-                i++;
-            }
-            tokens.push({ type: 'number', value: parseFloat(current) });
-            current = '';
+            const match = expression.slice(i).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/);
+            if (!match) throw new Error('Número inválido');
+            tokens.push({ type: 'number', value: Number(match[0]) });
+            i += match[0].length;
             continue;
         }
         
@@ -108,9 +99,9 @@ const tokenize = (expression) => {
                 i++;
             }
             const lower = current.toLowerCase();
-            if (CONSTANTS[lower] !== undefined) {
+            if (Object.hasOwn(CONSTANTS, lower)) {
                 tokens.push({ type: 'number', value: CONSTANTS[lower] });
-            } else if (FUNCTIONS[lower]) {
+            } else if (Object.hasOwn(FUNCTIONS, lower)) {
                 tokens.push({ type: 'function', value: lower });
             } else {
                 throw new Error(`Função ou constante desconhecida: ${current}`);
@@ -180,11 +171,11 @@ const parse = (tokens) => {
     
     // Termo: fator ((*|/|%) fator)*
     const term = () => {
-        let left = power();
+        let left = unary();
         
         while (peek() && peek().type === 'operator' && ['*', '/', '%'].includes(peek().value)) {
             const op = consume().value;
-            const right = power();
+            const right = unary();
             left = { type: 'binary', operator: op, left, right };
         }
         
@@ -193,11 +184,11 @@ const parse = (tokens) => {
     
     // Potência: unário (^ potência)?
     const power = () => {
-        let left = unary();
+        let left = factor();
         
         if (peek() && peek().type === 'operator' && peek().value === '^') {
             consume();
-            const right = power(); // Right-associative
+            const right = unary(); // Right-associative
             left = { type: 'binary', operator: '^', left, right };
         }
         
@@ -211,7 +202,7 @@ const parse = (tokens) => {
             const operand = unary();
             return { type: 'unary', operator: op, operand };
         }
-        return factor();
+        return power();
     };
     
     // Fator: número | função(expr) | (expr)
@@ -331,8 +322,6 @@ const calculate = (expression, prefix = '/') => {
     let expr = expression.trim()
         .replace(/×/g, '*')
         .replace(/÷/g, '/')
-        .replace(/,/g, '.')
-        .replace(/\^/g, '^')
         .replace(/\*\*/g, '^');
     
     if (expr.length > CONFIG.MAX_EXPRESSION_LENGTH) {
@@ -393,6 +382,8 @@ const convert = (value, from, to) => {
         'k-c': (v) => v - 273.15,
         
         // Distância
+        'm-cm': (v) => v * 100,
+        'cm-m': (v) => v / 100,
         'km-mi': (v) => v * 0.621371,
         'mi-km': (v) => v * 1.60934,
         'm-ft': (v) => v * 3.28084,
@@ -436,7 +427,8 @@ const convert = (value, from, to) => {
         };
     }
     
-    const result = converter(parseFloat(value));
+    const result = converter(Number(value));
+    if (!Number.isFinite(result)) return { success: false };
     
     return {
         success: true,

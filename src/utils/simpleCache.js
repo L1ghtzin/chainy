@@ -25,7 +25,7 @@ class SimpleCache {
     const item = this.cache.get(key);
     if (!item) return undefined;
     
-    if (Date.now() > item.expireAt) {
+    if (Date.now() >= item.expireAt) {
       this.cache.delete(key);
       return undefined;
     }
@@ -48,7 +48,7 @@ class SimpleCache {
   cleanup() {
     const now = Date.now();
     for (const [key, item] of this.cache.entries()) {
-      if (now > item.expireAt) {
+      if (now >= item.expireAt) {
         this.cache.delete(key);
       }
     }

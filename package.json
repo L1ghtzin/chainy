@@ -9,7 +9,8 @@
         "dev": "nodemon src/.scripts/start.js",
         "config": "node src/.scripts/config.js",
         "config:install": "node src/.scripts/config.js --install",
-        "update": "node src/.scripts/update.js"
+        "update": "node src/.scripts/update.js",
+        "test": "node --test"
     },
     "repository": {
         "type": "git",
@@ -20,7 +21,7 @@
     "dependencies": {
         "@hapi/boom": "^10.0.1",
         "axios": "^1.22.0",
-        "baileys": "^7.2.4",
+        "baileys": "^7.3.0",
         "cheerio": "^1.2.0",
         "fluent-ffmpeg": "^2.1.3",
         "form-data": "^4.0.7",
