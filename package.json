@@ -9,8 +9,7 @@
         "dev": "nodemon src/.scripts/start.js",
         "config": "node src/.scripts/config.js",
         "config:install": "node src/.scripts/config.js --install",
-        "update": "node src/.scripts/update.js",
-        "test": "node --test"
+        "update": "node src/.scripts/update.js"
     },
     "repository": {
         "type": "git",
